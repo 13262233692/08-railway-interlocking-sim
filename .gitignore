@@ -1,0 +1,9 @@
+node_modules
+dist
+dist-electron
+release
+rust-core/target
+*.log
+.DS_Store
+.vscode/*
+!.vscode/extensions.json
