@@ -135,7 +135,7 @@
     <section class="panel-section">
       <h3>系统操作</h3>
       <div class="button-group">
-        <button class="btn btn-secondary" @click="store.getState">
+        <button class="btn btn-secondary" @click="store.applyBinaryState">
           刷新状态
         </button>
         <button

@@ -1,9 +1,20 @@
 use crate::types::*;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
 
 lazy_static::lazy_static! {
     static ref STATE: Mutex<Option<InterlockingState>> = Mutex::new(None);
+}
+
+static STATE_VERSION: AtomicU32 = AtomicU32::new(0);
+
+pub fn bump_version() {
+    STATE_VERSION.fetch_add(1, Ordering::Release);
+}
+
+pub fn get_version() -> u32 {
+    STATE_VERSION.load(Ordering::Acquire)
 }
 
 fn get_default_topology() -> StationTopology {
@@ -312,6 +323,7 @@ pub fn init_state() {
             station: get_default_topology(),
             active_routes: HashMap::new(),
         });
+        bump_version();
     }
 }
 
@@ -355,7 +367,7 @@ fn check_route_conditions(state: &InterlockingState, route: &Route) -> Result<bo
     Ok(true)
 }
 
-pub fn set_route(start_signal: &str, end_signal: &str) -> Result<InterlockingState, String> {
+pub fn set_route(start_signal: &str, end_signal: &str) -> Result<(), String> {
     init_state();
     let mut state_guard = STATE.lock().unwrap();
     let state = state_guard.as_mut().unwrap();
@@ -404,10 +416,12 @@ pub fn set_route(start_signal: &str, end_signal: &str) -> Result<InterlockingSta
         r.locked = true;
     }
 
-    Ok(state.clone())
+    drop(state_guard);
+    bump_version();
+    Ok(())
 }
 
-pub fn cancel_route(start_signal: &str) -> Result<InterlockingState, String> {
+pub fn cancel_route(start_signal: &str) -> Result<(), String> {
     init_state();
     let mut state_guard = STATE.lock().unwrap();
     let state = state_guard.as_mut().unwrap();
@@ -449,10 +463,12 @@ pub fn cancel_route(start_signal: &str) -> Result<InterlockingState, String> {
         r.locked = false;
     }
 
-    Ok(state.clone())
+    drop(state_guard);
+    bump_version();
+    Ok(())
 }
 
-pub fn throw_switch(switch_id: &str, position: &str) -> Result<InterlockingState, String> {
+pub fn throw_switch(switch_id: &str, position: &str) -> Result<(), String> {
     init_state();
     let mut state_guard = STATE.lock().unwrap();
     let state = state_guard.as_mut().unwrap();
@@ -489,10 +505,13 @@ pub fn throw_switch(switch_id: &str, position: &str) -> Result<InterlockingState
     }
 
     sw.current_position = target_position;
-    Ok(state.clone())
+
+    drop(state_guard);
+    bump_version();
+    Ok(())
 }
 
-pub fn occupy_track(track_id: &str) -> Result<InterlockingState, String> {
+pub fn occupy_track(track_id: &str) -> Result<(), String> {
     init_state();
     let mut state_guard = STATE.lock().unwrap();
     let state = state_guard.as_mut().unwrap();
@@ -514,10 +533,12 @@ pub fn occupy_track(track_id: &str) -> Result<InterlockingState, String> {
         }
     }
 
-    Ok(state.clone())
+    drop(state_guard);
+    bump_version();
+    Ok(())
 }
 
-pub fn clear_track(track_id: &str) -> Result<InterlockingState, String> {
+pub fn clear_track(track_id: &str) -> Result<(), String> {
     init_state();
     let mut state_guard = STATE.lock().unwrap();
     let state = state_guard.as_mut().unwrap();
@@ -526,5 +547,8 @@ pub fn clear_track(track_id: &str) -> Result<InterlockingState, String> {
         .ok_or(format!("轨道区段 {} 不存在", track_id))?;
 
     track.occupied = false;
-    Ok(state.clone())
+
+    drop(state_guard);
+    bump_version();
+    Ok(())
 }

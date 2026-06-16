@@ -223,17 +223,20 @@ const store = useInterlockingStore()
 
 const svgSize = computed(() => store.state?.station.size || [900, 500])
 
-const tracksArray = computed(() =>
-  Object.values(store.state?.station.tracks || {})
-)
+const tracksArray = computed(() => {
+  const t = store.state?.station.tracks
+  return t ? Object.values(t) : []
+})
 
-const switchesArray = computed(() =>
-  Object.values(store.state?.station.switches || {})
-)
+const switchesArray = computed(() => {
+  const s = store.state?.station.switches
+  return s ? Object.values(s) : []
+})
 
-const signalsArray = computed(() =>
-  Object.values(store.state?.station.signals || {})
-)
+const signalsArray = computed(() => {
+  const s = store.state?.station.signals
+  return s ? Object.values(s) : []
+})
 
 const activeRoutesArray = computed((): Route[] => {
   const activeIds = Object.keys(store.state?.active_routes || {})

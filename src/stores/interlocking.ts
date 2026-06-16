@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import type { InterlockingState } from '@/types/interlocking'
+import { parseBinaryState, parseIdMap, type IdMap, type BinaryState } from '@/utils/binary-decoder'
 
 interface InterlockingStoreState {
   state: InterlockingState | null
@@ -7,6 +8,10 @@ interface InterlockingStoreState {
   error: string | null
   selectedStartSignal: string | null
   selectedEndSignal: string | null
+  sharedBuffer: SharedArrayBuffer | null
+  idMap: IdMap | null
+  lastBinaryVersion: number
+  rafId: number | null
 }
 
 export const useInterlockingStore = defineStore('interlocking', {
@@ -15,7 +20,11 @@ export const useInterlockingStore = defineStore('interlocking', {
     loading: false,
     error: null,
     selectedStartSignal: null,
-    selectedEndSignal: null
+    selectedEndSignal: null,
+    sharedBuffer: null,
+    idMap: null,
+    lastBinaryVersion: 0,
+    rafId: null
   }),
 
   actions: {
@@ -35,23 +44,132 @@ export const useInterlockingStore = defineStore('interlocking', {
       } finally {
         this.loading = false
       }
+
+      this.setupSharedBuffer()
     },
 
-    async getState() {
-      this.loading = true
-      this.error = null
+    async setupSharedBuffer() {
       try {
-        const result = await window.interlockingAPI.getState()
-        if (result.success && result.data) {
-          this.state = result.data
-        } else {
-          this.error = result.error || '获取状态失败'
+        if (this.sharedBuffer) {
+          this.startBinaryPolling()
+          return
+        }
+
+        const removeBufferListener = window.interlockingAPI.onSharedBuffer((buffer) => {
+          this.sharedBuffer = buffer
+          this.applyBinaryState()
+          this.startBinaryPolling()
+          removeBufferListener()
+        })
+
+        const removeIdMapListener = window.interlockingAPI.onIdMap((ab) => {
+          this.idMap = parseIdMap(ab)
+          removeIdMapListener()
+        })
+
+        const buffer = await window.interlockingAPI.getSharedBuffer()
+        if (buffer) {
+          this.sharedBuffer = buffer
+          this.applyBinaryState()
+          this.startBinaryPolling()
+        }
+
+        const idMapAb = await window.interlockingAPI.getIdMap()
+        if (idMapAb) {
+          this.idMap = parseIdMap(idMapAb)
         }
       } catch (e: any) {
-        this.error = e.message || '获取状态时发生错误'
-      } finally {
-        this.loading = false
+        this.error = e.message || '初始化共享缓冲区失败'
       }
+    },
+
+    startBinaryPolling() {
+      if (this.rafId !== null) return
+
+      const poll = () => {
+        this.applyBinaryState()
+        this.rafId = requestAnimationFrame(poll)
+      }
+      this.rafId = requestAnimationFrame(poll)
+    },
+
+    stopBinaryPolling() {
+      if (this.rafId !== null) {
+        cancelAnimationFrame(this.rafId)
+        this.rafId = null
+      }
+    },
+
+    applyBinaryState() {
+      if (!this.sharedBuffer || !this.state) return
+
+      try {
+        const binary = parseBinaryState(this.sharedBuffer)
+        if (!binary) return
+
+        if (binary.version === this.lastBinaryVersion) return
+        this.lastBinaryVersion = binary.version
+
+        this.mergeBinaryState(binary)
+      } catch {
+      }
+    },
+
+    mergeBinaryState(binary: BinaryState) {
+      if (!this.state) return
+
+      const { station } = this.state
+
+      for (const bt of binary.tracks) {
+        const trackId = this.idMap?.trackByHash.get(bt.idHash)
+        if (trackId && station.tracks[trackId]) {
+          station.tracks[trackId].occupied = bt.occupied
+          station.tracks[trackId].route_locked = bt.routeLocked
+        }
+      }
+
+      for (const bs of binary.switches) {
+        const switchId = this.idMap?.switchByHash.get(bs.idHash)
+        if (switchId && station.switches[switchId]) {
+          station.switches[switchId].current_position = bs.position === 0 ? 'normal' : 'reverse'
+          const stateMap: Record<number, 'unlocked' | 'locked_normal' | 'locked_reverse'> = {
+            0: 'unlocked',
+            1: 'locked_normal',
+            2: 'locked_reverse'
+          }
+          station.switches[switchId].state = stateMap[bs.state] || 'unlocked'
+        }
+      }
+
+      for (const bsig of binary.signals) {
+        const signalId = this.idMap?.signalByHash.get(bsig.idHash)
+        if (signalId && station.signals[signalId]) {
+          const stateMap: Record<number, 'red' | 'green' | 'yellow'> = {
+            0: 'red',
+            1: 'green',
+            2: 'yellow'
+          }
+          station.signals[signalId].state = stateMap[bsig.state] || 'red'
+        }
+      }
+
+      const newActiveRoutes: Record<string, string> = {}
+      for (const br of binary.activeRoutes) {
+        const routeEntry = this.idMap?.routeByHash.get(br.routeIdHash)
+        if (routeEntry) {
+          newActiveRoutes[routeEntry.id] = routeEntry.startSignal
+          if (station.routes[routeEntry.id]) {
+            station.routes[routeEntry.id].locked = true
+          }
+        }
+      }
+
+      for (const routeId of Object.keys(this.state.active_routes)) {
+        if (!newActiveRoutes[routeId] && station.routes[routeId]) {
+          station.routes[routeId].locked = false
+        }
+      }
+      this.state.active_routes = newActiveRoutes
     },
 
     async setRoute(startSignal: string, endSignal: string) {
@@ -59,8 +177,7 @@ export const useInterlockingStore = defineStore('interlocking', {
       this.error = null
       try {
         const result = await window.interlockingAPI.setRoute(startSignal, endSignal)
-        if (result.success && result.data) {
-          this.state = result.data
+        if (result.success) {
           this.selectedStartSignal = null
           this.selectedEndSignal = null
         } else {
@@ -78,9 +195,7 @@ export const useInterlockingStore = defineStore('interlocking', {
       this.error = null
       try {
         const result = await window.interlockingAPI.cancelRoute(startSignal)
-        if (result.success && result.data) {
-          this.state = result.data
-        } else {
+        if (!result.success) {
           this.error = result.error || '取消进路失败'
         }
       } catch (e: any) {
@@ -95,9 +210,7 @@ export const useInterlockingStore = defineStore('interlocking', {
       this.error = null
       try {
         const result = await window.interlockingAPI.throwSwitch(switchId, position)
-        if (result.success && result.data) {
-          this.state = result.data
-        } else {
+        if (!result.success) {
           this.error = result.error || '转换道岔失败'
         }
       } catch (e: any) {
@@ -112,9 +225,7 @@ export const useInterlockingStore = defineStore('interlocking', {
       this.error = null
       try {
         const result = await window.interlockingAPI.occupyTrack(trackId)
-        if (result.success && result.data) {
-          this.state = result.data
-        } else {
+        if (!result.success) {
           this.error = result.error || '占用轨道失败'
         }
       } catch (e: any) {
@@ -129,9 +240,7 @@ export const useInterlockingStore = defineStore('interlocking', {
       this.error = null
       try {
         const result = await window.interlockingAPI.clearTrack(trackId)
-        if (result.success && result.data) {
-          this.state = result.data
-        } else {
+        if (!result.success) {
           this.error = result.error || '出清轨道失败'
         }
       } catch (e: any) {

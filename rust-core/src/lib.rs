@@ -3,7 +3,9 @@ extern crate napi_derive;
 
 mod types;
 mod interlocking;
+mod binary;
 
+use napi::bindgen_prelude::Buffer;
 use napi::Result;
 
 fn to_json_string<T: serde::Serialize>(data: &T) -> Result<String> {
@@ -19,49 +21,67 @@ pub fn load_station(station_name: String) -> Result<String> {
 }
 
 #[napi]
-pub fn get_state() -> Result<String> {
+pub fn get_buffer_size() -> u32 {
+    interlocking::init_state();
+    let state = interlocking::get_state().unwrap();
+    binary::calculate_buffer_size(&state) as u32
+}
+
+#[napi]
+pub fn get_state_binary() -> Result<Buffer> {
     match interlocking::get_state() {
-        Ok(state) => to_json_string(&state),
+        Ok(state) => {
+            let version = interlocking::get_version();
+            let mut buf = Vec::with_capacity(binary::calculate_buffer_size(&state));
+            binary::serialize_state_binary(&state, version, &mut buf);
+            Ok(Buffer::from(buf))
+        }
         Err(e) => Err(napi::Error::from_reason(e)),
     }
 }
 
 #[napi]
-pub fn set_route(start_signal: String, end_signal: String) -> Result<String> {
-    match interlocking::set_route(&start_signal, &end_signal) {
-        Ok(state) => to_json_string(&state),
+pub fn get_id_map() -> Result<Buffer> {
+    match interlocking::get_state() {
+        Ok(state) => {
+            let buf = binary::serialize_id_map(&state);
+            Ok(Buffer::from(buf))
+        }
         Err(e) => Err(napi::Error::from_reason(e)),
     }
 }
 
 #[napi]
-pub fn cancel_route(start_signal: String) -> Result<String> {
-    match interlocking::cancel_route(&start_signal) {
-        Ok(state) => to_json_string(&state),
-        Err(e) => Err(napi::Error::from_reason(e)),
-    }
+pub fn get_version() -> u32 {
+    interlocking::get_version()
 }
 
 #[napi]
-pub fn throw_switch(switch_id: String, position: String) -> Result<String> {
-    match interlocking::throw_switch(&switch_id, &position) {
-        Ok(state) => to_json_string(&state),
-        Err(e) => Err(napi::Error::from_reason(e)),
-    }
+pub fn set_route(start_signal: String, end_signal: String) -> Result<()> {
+    interlocking::set_route(&start_signal, &end_signal)
+        .map_err(|e| napi::Error::from_reason(e))
 }
 
 #[napi]
-pub fn occupy_track(track_id: String) -> Result<String> {
-    match interlocking::occupy_track(&track_id) {
-        Ok(state) => to_json_string(&state),
-        Err(e) => Err(napi::Error::from_reason(e)),
-    }
+pub fn cancel_route(start_signal: String) -> Result<()> {
+    interlocking::cancel_route(&start_signal)
+        .map_err(|e| napi::Error::from_reason(e))
 }
 
 #[napi]
-pub fn clear_track(track_id: String) -> Result<String> {
-    match interlocking::clear_track(&track_id) {
-        Ok(state) => to_json_string(&state),
-        Err(e) => Err(napi::Error::from_reason(e)),
-    }
+pub fn throw_switch(switch_id: String, position: String) -> Result<()> {
+    interlocking::throw_switch(&switch_id, &position)
+        .map_err(|e| napi::Error::from_reason(e))
+}
+
+#[napi]
+pub fn occupy_track(track_id: String) -> Result<()> {
+    interlocking::occupy_track(&track_id)
+        .map_err(|e| napi::Error::from_reason(e))
+}
+
+#[napi]
+pub fn clear_track(track_id: String) -> Result<()> {
+    interlocking::clear_track(&track_id)
+        .map_err(|e| napi::Error::from_reason(e))
 }
