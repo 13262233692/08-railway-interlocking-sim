@@ -1,6 +1,7 @@
 export type SignalState = 'red' | 'green' | 'yellow'
 export type SwitchPosition = 'normal' | 'reverse'
 export type SwitchLockState = 'unlocked' | 'locked_normal' | 'locked_reverse'
+export type TrackUnlockStage = 'idle' | 'point1_approach' | 'point2_occupied' | 'point3_cleared' | 'unlocking' | 'unlocked'
 
 export interface TrackSegment {
   id: string
@@ -9,6 +10,9 @@ export interface TrackSegment {
   end: [number, number]
   occupied: boolean
   route_locked: boolean
+  previous_occupied: boolean
+  unlock_stage: TrackUnlockStage
+  locked_by_route: string | null
 }
 
 export interface Switch {
@@ -21,6 +25,7 @@ export interface Switch {
   state: SwitchLockState
   tracks_normal: [string, string]
   tracks_reverse: [string, string]
+  locked_by_route: string | null
 }
 
 export interface Signal {

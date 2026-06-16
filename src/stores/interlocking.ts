@@ -125,6 +125,16 @@ export const useInterlockingStore = defineStore('interlocking', {
         if (trackId && station.tracks[trackId]) {
           station.tracks[trackId].occupied = bt.occupied
           station.tracks[trackId].route_locked = bt.routeLocked
+          station.tracks[trackId].previous_occupied = bt.previousOccupied
+          const stageMap: Record<number, 'idle' | 'point1_approach' | 'point2_occupied' | 'point3_cleared' | 'unlocking' | 'unlocked'> = {
+            0: 'idle',
+            1: 'point1_approach',
+            2: 'point2_occupied',
+            3: 'point3_cleared',
+            4: 'unlocking',
+            5: 'unlocked'
+          }
+          station.tracks[trackId].unlock_stage = stageMap[bt.unlockStage] || 'idle'
         }
       }
 
@@ -138,6 +148,8 @@ export const useInterlockingStore = defineStore('interlocking', {
             2: 'locked_reverse'
           }
           station.switches[switchId].state = stateMap[bs.state] || 'unlocked'
+          const routeEntry = this.idMap?.routeByHash.get(bs.lockedByRouteHash)
+          station.switches[switchId].locked_by_route = routeEntry ? routeEntry.id : null
         }
       }
 
@@ -275,25 +287,27 @@ export const useInterlockingStore = defineStore('interlocking', {
           name: '示例站场',
           size: [900, 500],
           tracks: {
-            'T-1': { id: 'T-1', name: '1G', start: [100, 200], end: [400, 200], occupied: false, route_locked: false },
-            'T-2': { id: 'T-2', name: '2G', start: [100, 280], end: [400, 280], occupied: false, route_locked: false },
-            'T-3': { id: 'T-3', name: '3G', start: [100, 360], end: [400, 360], occupied: false, route_locked: false },
-            'T-4': { id: 'T-4', name: '4G', start: [500, 200], end: [800, 200], occupied: false, route_locked: false },
-            'T-5': { id: 'T-5', name: '5G', start: [500, 280], end: [800, 280], occupied: false, route_locked: false },
-            'T-6': { id: 'T-6', name: '6G', start: [500, 360], end: [800, 360], occupied: false, route_locked: false }
+            'T-1': { id: 'T-1', name: '1G', start: [100, 200], end: [400, 200], occupied: false, route_locked: false, previous_occupied: false, unlock_stage: 'idle', locked_by_route: null },
+            'T-2': { id: 'T-2', name: '2G', start: [100, 280], end: [400, 280], occupied: false, route_locked: false, previous_occupied: false, unlock_stage: 'idle', locked_by_route: null },
+            'T-3': { id: 'T-3', name: '3G', start: [100, 360], end: [400, 360], occupied: false, route_locked: false, previous_occupied: false, unlock_stage: 'idle', locked_by_route: null },
+            'T-4': { id: 'T-4', name: '4G', start: [500, 200], end: [800, 200], occupied: false, route_locked: false, previous_occupied: false, unlock_stage: 'idle', locked_by_route: null },
+            'T-5': { id: 'T-5', name: '5G', start: [500, 280], end: [800, 280], occupied: false, route_locked: false, previous_occupied: false, unlock_stage: 'idle', locked_by_route: null },
+            'T-6': { id: 'T-6', name: '6G', start: [500, 360], end: [800, 360], occupied: false, route_locked: false, previous_occupied: false, unlock_stage: 'idle', locked_by_route: null }
           },
           switches: {
             'W-1': {
               id: 'W-1', name: '1/3#', position: [450, 240],
               normal_rotation: 0, reverse_rotation: 0,
               current_position: 'normal', state: 'unlocked',
-              tracks_normal: ['T-1', 'T-4'], tracks_reverse: ['T-2', 'T-5']
+              tracks_normal: ['T-1', 'T-4'], tracks_reverse: ['T-2', 'T-5'],
+              locked_by_route: null
             },
             'W-2': {
               id: 'W-2', name: '2/4#', position: [450, 320],
               normal_rotation: 0, reverse_rotation: 0,
               current_position: 'normal', state: 'unlocked',
-              tracks_normal: ['T-2', 'T-5'], tracks_reverse: ['T-3', 'T-6']
+              tracks_normal: ['T-2', 'T-5'], tracks_reverse: ['T-3', 'T-6'],
+              locked_by_route: null
             }
           },
           signals: {

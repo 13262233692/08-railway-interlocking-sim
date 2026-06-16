@@ -20,8 +20,8 @@ function readUint32LE(buf: Uint8Array, offset: number): number {
 }
 
 const HEADER_SIZE = 32
-const TRACK_RECORD_SIZE = 12
-const SWITCH_RECORD_SIZE = 12
+const TRACK_RECORD_SIZE = 20
+const SWITCH_RECORD_SIZE = 16
 const SIGNAL_RECORD_SIZE = 12
 const ROUTE_RECORD_SIZE = 8
 
@@ -29,12 +29,15 @@ export interface BinaryTrackState {
   idHash: number
   occupied: boolean
   routeLocked: boolean
+  previousOccupied: boolean
+  unlockStage: number
 }
 
 export interface BinarySwitchState {
   idHash: number
   position: number
   state: number
+  lockedByRouteHash: number
 }
 
 export interface BinarySignalState {
@@ -73,10 +76,14 @@ export function parseBinaryState(sab: SharedArrayBuffer): BinaryState | null {
   for (let i = 0; i < trackCount; i++) {
     const idHash = readUint32LE(buf, offset)
     const flags = readUint32LE(buf, offset + 4)
+    const previousOccupied = readUint32LE(buf, offset + 12) !== 0
+    const unlockStage = readUint32LE(buf, offset + 16)
     tracks.push({
       idHash,
       occupied: (flags & 1) !== 0,
-      routeLocked: (flags & 2) !== 0
+      routeLocked: (flags & 2) !== 0,
+      previousOccupied,
+      unlockStage
     })
     offset += TRACK_RECORD_SIZE
   }
@@ -86,7 +93,8 @@ export function parseBinaryState(sab: SharedArrayBuffer): BinaryState | null {
     const idHash = readUint32LE(buf, offset)
     const position = readUint32LE(buf, offset + 4)
     const state = readUint32LE(buf, offset + 8)
-    switches.push({ idHash, position, state })
+    const lockedByRouteHash = readUint32LE(buf, offset + 12)
+    switches.push({ idHash, position, state, lockedByRouteHash })
     offset += SWITCH_RECORD_SIZE
   }
 

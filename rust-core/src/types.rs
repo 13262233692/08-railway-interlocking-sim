@@ -24,6 +24,17 @@ pub enum SwitchState {
     LockedReverse,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Copy)]
+#[serde(rename_all = "lowercase")]
+pub enum TrackUnlockStage {
+    Idle,
+    Point1Approach,
+    Point2Occupied,
+    Point3Cleared,
+    Unlocking,
+    Unlocked,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TrackSegment {
     pub id: String,
@@ -32,6 +43,9 @@ pub struct TrackSegment {
     pub end: [f64; 2],
     pub occupied: bool,
     pub route_locked: bool,
+    pub previous_occupied: bool,
+    pub unlock_stage: TrackUnlockStage,
+    pub locked_by_route: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -45,6 +59,7 @@ pub struct Switch {
     pub state: SwitchState,
     pub tracks_normal: [String; 2],
     pub tracks_reverse: [String; 2],
+    pub locked_by_route: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

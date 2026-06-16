@@ -2,8 +2,8 @@ use crate::types::*;
 
 const MAGIC: u32 = 0x52494353;
 const HEADER_SIZE: usize = 32;
-const TRACK_RECORD_SIZE: usize = 12;
-const SWITCH_RECORD_SIZE: usize = 12;
+const TRACK_RECORD_SIZE: usize = 20;
+const SWITCH_RECORD_SIZE: usize = 16;
 const SIGNAL_RECORD_SIZE: usize = 12;
 const ROUTE_RECORD_SIZE: usize = 8;
 const MAX_ACTIVE_ROUTES: usize = 256;
@@ -60,9 +60,20 @@ pub fn serialize_state_binary(state: &InterlockingState, version: u32, buf: &mut
         if track.route_locked {
             flags |= 2;
         }
+        let previous_occupied: u32 = if track.previous_occupied { 1 } else { 0 };
+        let unlock_stage_val: u32 = match track.unlock_stage {
+            TrackUnlockStage::Idle => 0,
+            TrackUnlockStage::Point1Approach => 1,
+            TrackUnlockStage::Point2Occupied => 2,
+            TrackUnlockStage::Point3Cleared => 3,
+            TrackUnlockStage::Unlocking => 4,
+            TrackUnlockStage::Unlocked => 5,
+        };
         buf.extend_from_slice(&id_hash.to_le_bytes());
         buf.extend_from_slice(&flags.to_le_bytes());
         buf.extend_from_slice(&0u32.to_le_bytes());
+        buf.extend_from_slice(&previous_occupied.to_le_bytes());
+        buf.extend_from_slice(&unlock_stage_val.to_le_bytes());
     }
 
     let mut sorted_switches: Vec<&Switch> = state.station.switches.values().collect();
@@ -79,9 +90,14 @@ pub fn serialize_state_binary(state: &InterlockingState, version: u32, buf: &mut
             SwitchState::LockedNormal => 1,
             SwitchState::LockedReverse => 2,
         };
+        let locked_by_route_hash = sw.locked_by_route
+            .as_ref()
+            .map(|r| fnv1a(r))
+            .unwrap_or(0);
         buf.extend_from_slice(&id_hash.to_le_bytes());
         buf.extend_from_slice(&pos_val.to_le_bytes());
         buf.extend_from_slice(&state_val.to_le_bytes());
+        buf.extend_from_slice(&locked_by_route_hash.to_le_bytes());
     }
 
     let mut sorted_signals: Vec<&Signal> = state.station.signals.values().collect();

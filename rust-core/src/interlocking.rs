@@ -28,6 +28,9 @@ fn get_default_topology() -> StationTopology {
             end: [400.0, 200.0],
             occupied: false,
             route_locked: false,
+            previous_occupied: false,
+            unlock_stage: TrackUnlockStage::Idle,
+            locked_by_route: None,
         },
     );
     tracks.insert(
@@ -39,6 +42,9 @@ fn get_default_topology() -> StationTopology {
             end: [400.0, 280.0],
             occupied: false,
             route_locked: false,
+            previous_occupied: false,
+            unlock_stage: TrackUnlockStage::Idle,
+            locked_by_route: None,
         },
     );
     tracks.insert(
@@ -50,6 +56,9 @@ fn get_default_topology() -> StationTopology {
             end: [400.0, 360.0],
             occupied: false,
             route_locked: false,
+            previous_occupied: false,
+            unlock_stage: TrackUnlockStage::Idle,
+            locked_by_route: None,
         },
     );
     tracks.insert(
@@ -61,6 +70,9 @@ fn get_default_topology() -> StationTopology {
             end: [800.0, 200.0],
             occupied: false,
             route_locked: false,
+            previous_occupied: false,
+            unlock_stage: TrackUnlockStage::Idle,
+            locked_by_route: None,
         },
     );
     tracks.insert(
@@ -72,6 +84,9 @@ fn get_default_topology() -> StationTopology {
             end: [800.0, 280.0],
             occupied: false,
             route_locked: false,
+            previous_occupied: false,
+            unlock_stage: TrackUnlockStage::Idle,
+            locked_by_route: None,
         },
     );
     tracks.insert(
@@ -83,6 +98,9 @@ fn get_default_topology() -> StationTopology {
             end: [800.0, 360.0],
             occupied: false,
             route_locked: false,
+            previous_occupied: false,
+            unlock_stage: TrackUnlockStage::Idle,
+            locked_by_route: None,
         },
     );
 
@@ -99,6 +117,7 @@ fn get_default_topology() -> StationTopology {
             state: SwitchState::Unlocked,
             tracks_normal: ["T-1".to_string(), "T-4".to_string()],
             tracks_reverse: ["T-2".to_string(), "T-5".to_string()],
+            locked_by_route: None,
         },
     );
     switches.insert(
@@ -113,6 +132,7 @@ fn get_default_topology() -> StationTopology {
             state: SwitchState::Unlocked,
             tracks_normal: ["T-2".to_string(), "T-5".to_string()],
             tracks_reverse: ["T-3".to_string(), "T-6".to_string()],
+            locked_by_route: None,
         },
     );
 
@@ -367,6 +387,178 @@ fn check_route_conditions(state: &InterlockingState, route: &Route) -> Result<bo
     Ok(true)
 }
 
+fn check_conflicting_routes_for_switch(
+    state: &InterlockingState,
+    switch_id: &str,
+    current_route_id: &str
+) -> bool {
+    for (active_route_id, _) in &state.active_routes {
+        if active_route_id == current_route_id {
+            continue;
+        }
+        if let Some(route) = state.station.routes.get(active_route_id) {
+            if route.switches.iter().any(|rs| rs.switch_id == switch_id) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn check_conflicting_routes_for_track(
+    state: &InterlockingState,
+    track_id: &str,
+    current_route_id: &str
+) -> bool {
+    for (active_route_id, _) in &state.active_routes {
+        if active_route_id == current_route_id {
+            continue;
+        }
+        if let Some(route) = state.station.routes.get(active_route_id) {
+            if route.tracks.iter().any(|t| t.track_id == track_id) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn update_unlock_stage_on_occupy(
+    state: &mut InterlockingState,
+    track_id: &str,
+    route_id: &str
+) {
+    let route = match state.station.routes.get(route_id) {
+        Some(r) => r,
+        None => return,
+    };
+
+    let track_indices: Vec<usize> = route.tracks
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| t.track_id == track_id)
+        .map(|(i, _)| i)
+        .collect();
+
+    for &idx in &track_indices {
+        if idx > 0 {
+            let prev_track_id = &route.tracks[idx - 1].track_id;
+            if let Some(prev_track) = state.station.tracks.get_mut(prev_track_id) {
+                prev_track.previous_occupied = true;
+                if prev_track.unlock_stage == TrackUnlockStage::Idle {
+                    prev_track.unlock_stage = TrackUnlockStage::Point1Approach;
+                }
+            }
+        }
+
+        if let Some(current_track) = state.station.tracks.get_mut(track_id) {
+            current_track.unlock_stage = TrackUnlockStage::Point2Occupied;
+        }
+
+        if idx >= 2 {
+            let check_track_id = &route.tracks[idx - 1].track_id;
+            let prev_prev_track_id = &route.tracks[idx - 2].track_id;
+
+            let prev_prev_occupied = state.station.tracks
+                .get(prev_prev_track_id)
+                .map(|t| t.previous_occupied)
+                .unwrap_or(false);
+
+            let check_occupied = state.station.tracks
+                .get(check_track_id)
+                .map(|t| t.occupied)
+                .unwrap_or(false);
+
+            if prev_prev_occupied && check_occupied {
+                if let Some(check_track) = state.station.tracks.get_mut(check_track_id) {
+                    if check_track.unlock_stage == TrackUnlockStage::Point2Occupied {
+                        check_track.unlock_stage = TrackUnlockStage::Point3Cleared;
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn try_unlock_track_after_clear(
+    state: &mut InterlockingState,
+    track_id: &str
+) {
+    let locked_route_id = match state.station.tracks
+        .get(track_id)
+        .and_then(|t| t.locked_by_route.clone())
+    {
+        Some(id) => id,
+        None => return,
+    };
+
+    let route = match state.station.routes.get(&locked_route_id) {
+        Some(r) => r.clone(),
+        None => return,
+    };
+
+    let (can_unlock, has_conflict) = {
+        let track = state.station.tracks.get(track_id).unwrap();
+        let can = track.unlock_stage == TrackUnlockStage::Point3Cleared && !track.occupied;
+        let conflict = check_conflicting_routes_for_track(state, track_id, &locked_route_id);
+        (can, conflict)
+    };
+
+    if can_unlock && !has_conflict {
+        if let Some(track) = state.station.tracks.get_mut(track_id) {
+            track.unlock_stage = TrackUnlockStage::Unlocking;
+        }
+
+        let track_idx = route.tracks.iter().position(|t| t.track_id == track_id);
+
+        if let Some(idx) = track_idx {
+            for sw_elem in &route.switches {
+                let can_unlock_switch = {
+                    let sw = state.station.switches.get(&sw_elem.switch_id).unwrap();
+                    sw.locked_by_route.as_deref() == Some(&locked_route_id)
+                };
+
+                if can_unlock_switch {
+                    let all_clear_behind = route.tracks[0..=idx].iter().all(|t| {
+                        state.station.tracks.get(&t.track_id)
+                            .map(|t| !t.occupied)
+                            .unwrap_or(true)
+                    });
+
+                    let no_conflict = !check_conflicting_routes_for_switch(
+                        state, &sw_elem.switch_id, &locked_route_id
+                    );
+
+                    if all_clear_behind && no_conflict {
+                        if let Some(sw) = state.station.switches.get_mut(&sw_elem.switch_id) {
+                            sw.state = SwitchState::Unlocked;
+                            sw.locked_by_route = None;
+                        }
+                    }
+                }
+            }
+        }
+
+        if let Some(track) = state.station.tracks.get_mut(track_id) {
+            track.route_locked = false;
+            track.locked_by_route = None;
+            track.unlock_stage = TrackUnlockStage::Unlocked;
+        }
+    }
+}
+
+fn check_route_fully_cleared(state: &InterlockingState, route_id: &str) -> bool {
+    if let Some(route) = state.station.routes.get(route_id) {
+        route.tracks.iter().all(|t| {
+            state.station.tracks.get(&t.track_id)
+                .map(|track| !track.occupied && !track.route_locked)
+                .unwrap_or(true)
+        })
+    } else {
+        false
+    }
+}
+
 pub fn set_route(start_signal: &str, end_signal: &str) -> Result<(), String> {
     init_state();
     let mut state_guard = STATE.lock().unwrap();
@@ -387,12 +579,15 @@ pub fn set_route(start_signal: &str, end_signal: &str) -> Result<(), String> {
 
     let can_set = check_route_conditions(state, &route)?;
     if !can_set {
-        return Err("进路排列条件不满足".to_string());
+        return Err("进路排列条件不满足（区段占用/道岔位置错/敌对进路已锁）".to_string());
     }
 
     for track_elem in &route.tracks {
         if let Some(track) = state.station.tracks.get_mut(&track_elem.track_id) {
             track.route_locked = true;
+            track.locked_by_route = Some(route_id.clone());
+            track.unlock_stage = TrackUnlockStage::Idle;
+            track.previous_occupied = false;
         }
     }
 
@@ -403,6 +598,7 @@ pub fn set_route(start_signal: &str, end_signal: &str) -> Result<(), String> {
                 SwitchPosition::Normal => SwitchState::LockedNormal,
                 SwitchPosition::Reverse => SwitchState::LockedReverse,
             };
+            sw.locked_by_route = Some(route_id.clone());
         }
     }
 
@@ -444,12 +640,16 @@ pub fn cancel_route(start_signal: &str) -> Result<(), String> {
                 return Err("轨道区段仍被占用，无法取消进路".to_string());
             }
             track.route_locked = false;
+            track.locked_by_route = None;
+            track.unlock_stage = TrackUnlockStage::Idle;
+            track.previous_occupied = false;
         }
     }
 
     for sw_elem in &route.switches {
         if let Some(sw) = state.station.switches.get_mut(&sw_elem.switch_id) {
             sw.state = SwitchState::Unlocked;
+            sw.locked_by_route = None;
         }
     }
 
@@ -521,6 +721,8 @@ pub fn occupy_track(track_id: &str) -> Result<(), String> {
 
     track.occupied = true;
 
+    let mut affected_routes: Vec<String> = Vec::new();
+
     for (route_id, _) in state.active_routes.clone() {
         if let Some(route) = state.station.routes.get(&route_id) {
             let has_track = route.tracks.iter().any(|t| t.track_id == track_id);
@@ -529,8 +731,13 @@ pub fn occupy_track(track_id: &str) -> Result<(), String> {
                 if let Some(sig) = state.station.signals.get_mut(&start_sig) {
                     sig.state = SignalState::Red;
                 }
+                affected_routes.push(route_id);
             }
         }
+    }
+
+    for route_id in &affected_routes {
+        update_unlock_stage_on_occupy(state, track_id, route_id);
     }
 
     drop(state_guard);
@@ -548,7 +755,59 @@ pub fn clear_track(track_id: &str) -> Result<(), String> {
 
     track.occupied = false;
 
+    let locked_routes: Vec<String> = state.active_routes
+        .keys()
+        .filter(|rid| {
+            state.station.routes.get(*rid)
+                .map(|r| r.tracks.iter().any(|t| t.track_id == track_id))
+                .unwrap_or(false)
+        })
+        .cloned()
+        .collect();
+
     drop(state_guard);
+
+    for _route_id in &locked_routes {
+        let mut sg = STATE.lock().unwrap();
+        let st = sg.as_mut().unwrap();
+        try_unlock_track_after_clear(st, track_id);
+        drop(sg);
+    }
+
+    for route_id in &locked_routes {
+        let mut sg = STATE.lock().unwrap();
+        let st = sg.as_mut().unwrap();
+        if check_route_fully_cleared(st, route_id) {
+            if st.active_routes.get(route_id).is_some() {
+                for track_elem in st.station.routes.get(route_id)
+                    .map(|r| r.tracks.clone())
+                    .unwrap_or_default()
+                {
+                    if let Some(t) = st.station.tracks.get_mut(&track_elem.track_id) {
+                        t.unlock_stage = TrackUnlockStage::Idle;
+                        t.previous_occupied = false;
+                    }
+                }
+                for sw_elem in st.station.routes.get(route_id)
+                    .map(|r| r.switches.clone())
+                    .unwrap_or_default()
+                {
+                    if let Some(sw) = st.station.switches.get_mut(&sw_elem.switch_id) {
+                        if sw.locked_by_route.as_deref() == Some(route_id) {
+                            sw.state = SwitchState::Unlocked;
+                            sw.locked_by_route = None;
+                        }
+                    }
+                }
+                st.active_routes.remove(route_id);
+                if let Some(r) = st.station.routes.get_mut(route_id) {
+                    r.locked = false;
+                }
+            }
+        }
+        drop(sg);
+    }
+
     bump_version();
     Ok(())
 }

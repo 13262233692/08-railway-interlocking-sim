@@ -78,6 +78,17 @@
           >
             {{ track.name }}
           </text>
+          <text
+            v-if="getTrackUnlockLabel(track)"
+            :x="(track.start[0] + track.end[0]) / 2"
+            :y="(track.start[1] + track.end[1]) / 2 + 22"
+            text-anchor="middle"
+            :fill="track.occupied ? '#fc8181' : track.unlock_stage === 'unlocked' ? '#d6bcfa' : track.unlock_stage === 'point3_cleared' || track.unlock_stage === 'unlocking' ? '#f6e05e' : '#9ae6b4'"
+            font-size="14"
+            font-weight="bold"
+          >
+            {{ getTrackUnlockLabel(track) }}
+          </text>
         </g>
       </g>
 
@@ -247,18 +258,35 @@ const activeRoutesArray = computed((): Route[] => {
 
 function getTrackStrokeColor(track: TrackSegment): string {
   if (track.occupied) return '#e53e3e'
+  if (track.unlock_stage === 'point3_cleared' || track.unlock_stage === 'unlocking') return '#d69e2e'
+  if (track.unlock_stage === 'unlocked') return '#805ad5'
   if (track.route_locked) return '#38a169'
   return '#4a5568'
 }
 
 function getTrackInnerColor(track: TrackSegment): string {
   if (track.occupied) return '#c53030'
+  if (track.unlock_stage === 'point3_cleared' || track.unlock_stage === 'unlocking') return '#b7791f'
+  if (track.unlock_stage === 'unlocked') return '#6b46c1'
   if (track.route_locked) return '#2f855a'
   return '#2d3748'
 }
 
+function getTrackUnlockLabel(track: TrackSegment): string {
+  switch (track.unlock_stage) {
+    case 'idle': return ''
+    case 'point1_approach': return '①'
+    case 'point2_occupied': return '②'
+    case 'point3_cleared': return '③'
+    case 'unlocking': return '解'
+    case 'unlocked': return '✓'
+    default: return ''
+  }
+}
+
 function getSwitchFillColor(sw: Switch): string {
-  if (sw.state !== 'unlocked') return '#276749'
+  if (sw.state !== 'unlocked' && sw.locked_by_route) return '#276749'
+  if (sw.state !== 'unlocked') return '#2b6cb0'
   if (sw.current_position === 'normal') return '#2d3748'
   return '#744210'
 }
